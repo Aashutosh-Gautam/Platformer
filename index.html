@@ -6,9 +6,9 @@
   <title>Platformer</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { width: 100vw; height: 100vh; overflow: hidden; background: #000; color: #fff; font-family: monospace; }
+    html, body { width: 100vw; height: 100vh; overflow: hidden; background: #000; color: #fff; font-family: monospace; user-select: none; }
     canvas { display: block; width: 100vw; height: 100vh; }
-    #back { position: fixed; top: 12px; left: 12px; color: #fff; border: 1px solid #fff; padding: 4px 8px; text-decoration: none; font-size: 12px; background: #000; }
+    #back { position: fixed; top: 12px; left: 12px; color: #fff; border: 1px solid #fff; padding: 4px 8px; text-decoration: none; font-size: 12px; background: #000; z-index: 2; }
   </style>
 </head>
 <body>
@@ -17,6 +17,10 @@
   <script>
     const c = document.getElementById("c"), ctx = c.getContext("2d");
     const keys = Object.create(null);
+
+    let gameOver = false;
+    let camX = 0, time = 0;
+
     const p = {
       x: 120, y: 380, r: 16,
       vx: 0, vy: 0, g: false,
@@ -24,10 +28,22 @@
       jumpsLeft: 2,
       dashCharges: 3, dashRegen: 0,
       dashTimer: 0, dashCooldown: 0,
-      lastWTime: 0,
       sx: 1, sy: 1,
       animTime: 0,
-      trail: []
+      trail: [],
+      rings: [],
+      cones: [],
+      attackType: null, // "stab" | "slash"
+      attackTimer: 0,
+      attackDuration: 0
+    };
+
+    const spear = {
+      active: false,
+      x: 0, y: 0,
+      vx: 0, vy: 0,
+      dir: 1,
+      timer: 0
     };
 
     const plats = [
@@ -45,8 +61,37 @@
       { bx: 3380, by: 340, x: 3380, y: 340, w: 340, h: 6, ampX: 0, ampY: 0, spd: 0, phase: 0, vx: 0, vy: 0 }
     ];
 
+    function resetGame() {
+      gameOver = false;
+      camX = 0;
+      p.x = 120; p.y = 380;
+      p.vx = 0; p.vy = 0; p.g = false;
+      p.facing = 1;
+      p.jumpsLeft = 2;
+      p.dashCharges = 3; p.dashRegen = 0;
+      p.dashTimer = 0; p.dashCooldown = 0;
+      p.sx = 1; p.sy = 1;
+      p.animTime = 0;
+      p.trail.length = 0;
+      p.rings.length = 0;
+      p.cones.length = 0;
+      p.attackType = null;
+      p.attackTimer = 0;
+      spear.active = false;
+    }
+
     function resize() { c.width = innerWidth; c.height = innerHeight; }
     addEventListener("resize", resize);
+
+    function addDashRings(x, y) {
+      for (let i = 0; i < 3; i++) {
+        p.rings.push({ x, y, rx: 6 + i * 7, ry: 14 + i * 10, life: 1 - i * 0.15 });
+      }
+    }
+
+    function addJumpCone(x, y, scale = 1) {
+      p.cones.push({ x, y, topW: 10 * scale, botW: 34 * scale, h: 22 * scale, life: 1 });
+    }
 
     function startDash() {
       if (p.dashCooldown > 0 || p.dashCharges <= 0) return;
@@ -58,72 +103,241 @@
       p.dashTimer = 0.08;
       p.dashCooldown = 0.02;
       p.vy = 0;
-      p.sx = 1.35;
-      p.sy = 0.78;
+      p.sx = 1.42;
+      p.sy = 0.72;
+      addDashRings(p.x - dir * 16, p.y + 2);
     }
 
     function powerJump() {
-      if (!p.g) return;
-      p.vy = -760;
+      p.vy = -780;
       p.g = false;
-      p.jumpsLeft = 0;
-      p.sx = 0.78;
-      p.sy = 1.28;
+      p.jumpsLeft = 1;
+      p.sx = 0.72;
+      p.sy = 1.38;
+      addJumpCone(p.x, p.y + p.r, 1.3);
     }
 
-    function jump() {
-      if (p.dashTimer > 0) p.dashTimer = 0;
-      if (p.g) {
-        p.vy = -540;
-        p.g = false;
-        p.jumpsLeft = 1;
-        p.sx = 0.84;
-        p.sy = 1.18;
-      } else if (p.jumpsLeft > 0) {
-        p.vy = -500;
-        p.jumpsLeft--;
-        p.sx = 0.84;
-        p.sy = 1.18;
+    function triggerAttack(button) {
+      if (gameOver) return;
+      if (button === 0 && !spear.active) {
+        // Left click: Stab
+        p.attackType = "stab";
+        p.attackDuration = 0.16;
+        p.attackTimer = 0.16;
+      } else if (button === 2 && !spear.active) {
+        // Right click: Slash
+        p.attackType = "slash";
+        p.attackDuration = 0.22;
+        p.attackTimer = 0.22;
+      } else if (button === 1 && !spear.active) {
+        // Middle click: Throw spear
+        spear.active = true;
+        spear.dir = p.facing;
+        spear.x = p.x + p.facing * 18;
+        spear.y = p.y - 6;
+        spear.vx = p.facing * 980;
+        spear.vy = 0;
+        spear.timer = 1.1;
       }
     }
 
+    c.addEventListener("contextmenu", e => e.preventDefault());
+    c.addEventListener("mousedown", e => {
+      if (e.button === 1) e.preventDefault();
+      if (gameOver) { resetGame(); return; }
+      triggerAttack(e.button);
+    });
+
     addEventListener("keydown", e => {
+      if (gameOver && e.code === "KeyR") { resetGame(); return; }
+      if (gameOver) return;
       if (e.code.startsWith("Arrow")) return;
+
       const firstPress = !keys[e.code];
       keys[e.code] = true;
       if (!firstPress) return;
 
       if (e.code === "ShiftLeft" || e.code === "ShiftRight") startDash();
-      if (e.code === "Space") powerJump();
-      if (e.code === "KeyW") {
-        const now = performance.now();
-        if (now - p.lastWTime <= 240 && p.g) powerJump();
-        else jump();
-        p.lastWTime = now;
+
+      if (e.code === "Space") {
+        if (p.g && keys.KeyS) {
+          powerJump();
+        } else if (p.g) {
+          p.vy = -560;
+          p.g = false;
+          p.jumpsLeft = 1;
+          p.sx = 0.8;
+          p.sy = 1.24;
+          addJumpCone(p.x, p.y + p.r, 0.95);
+        } else if (p.jumpsLeft > 0) {
+          if (p.dashTimer > 0) p.dashTimer = 0;
+          p.vy = -520;
+          p.jumpsLeft--;
+          p.sx = 0.82;
+          p.sy = 1.22;
+          addJumpCone(p.x, p.y + p.r, 0.8);
+        }
       }
     });
+
     addEventListener("keyup", e => { keys[e.code] = false; });
     resize();
 
-    function drawStickman(x, y, sx, sy, facing, swing, state, alpha) {
+    function findGroundBelow(x, y) {
+      let bestY = null;
+      for (const pl of plats) {
+        if (x + p.r > pl.x && x - p.r < pl.x + pl.w && pl.y >= y - 4) {
+          if (bestY === null || pl.y < bestY) bestY = pl.y;
+        }
+      }
+      return bestY;
+    }
+
+    function drawMoonBladeShape(scale = 1, alpha = 1) {
+      ctx.save();
+      ctx.scale(scale, scale);
+      ctx.strokeStyle = `rgba(255,255,255,${alpha})`;
+      ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+      ctx.lineCap = "round";
+
+      // Long polearm shaft
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-22, 0);
+      ctx.lineTo(30, 0);
+      ctx.stroke();
+
+      // Butt-cap spike
+      ctx.beginPath();
+      ctx.moveTo(-22, -2);
+      ctx.lineTo(-27, 0);
+      ctx.lineTo(-22, 2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Small rear collar ring
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(22, -3.5);
+      ctx.lineTo(22, 3.5);
+      ctx.stroke();
+
+      // Reclining moon crescent blade
+      ctx.beginPath();
+      ctx.moveTo(22, -1.5);
+      ctx.quadraticCurveTo(36, -15, 45, -2);
+      ctx.quadraticCurveTo(34, -6, 26, -1);
+      ctx.closePath();
+      ctx.fill();
+
+      // Lower crescent hook
+      ctx.beginPath();
+      ctx.moveTo(22, 1.5);
+      ctx.quadraticCurveTo(33, 13, 41, 4);
+      ctx.quadraticCurveTo(32, 6, 26, 1);
+      ctx.closePath();
+      ctx.fill();
+
+      // Center spear tip
+      ctx.beginPath();
+      ctx.moveTo(28, -2);
+      ctx.lineTo(42, 0);
+      ctx.lineTo(28, 2);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function drawWeaponOnPlayer() {
+      if (spear.active) return;
+
+      ctx.save();
+      ctx.translate(p.x, p.y - 4);
+      ctx.scale(p.facing, 1);
+
+      let angle = -0.35;
+      let ox = 4, oy = -2;
+
+      if (p.attackTimer > 0) {
+        const t = 1 - p.attackTimer / p.attackDuration; // 0 -> 1
+        if (p.attackType === "stab") {
+          const thrust = Math.sin(t * Math.PI) * 28;
+          angle = 0;
+          ox = 10 + thrust;
+          oy = -4;
+
+          // Stab streak
+          ctx.strokeStyle = `rgba(255,255,255,${(1 - t).toFixed(2)})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(ox + 26, oy);
+          ctx.lineTo(ox + 56, oy);
+          ctx.stroke();
+        } else if (p.attackType === "slash") {
+          angle = -1.6 + t * 2.8;
+          ox = 8;
+          oy = -6;
+
+          // Crescent slash arc
+          ctx.strokeStyle = `rgba(255,255,255,${((1 - t) * 0.75).toFixed(2)})`;
+          ctx.lineWidth = 4 * (1 - t) + 1;
+          ctx.beginPath();
+          ctx.arc(ox + 6, oy, 48, -1.4, -1.4 + t * 2.5);
+          ctx.stroke();
+        }
+      }
+
+      ctx.translate(ox, oy);
+      ctx.rotate(angle);
+      drawMoonBladeShape(1, 1);
+      ctx.restore();
+    }
+
+    function drawRunnerShadow(x, y, facing, swing, state, alpha) {
+      const groundY = findGroundBelow(x, y);
+      if (groundY !== null) {
+        const dist = Math.max(0, groundY - (y + p.r));
+        const scale = Math.max(0.2, 1 - dist / 240);
+        const airFade = state === "air" ? 0.08 : 0.18;
+        ctx.save();
+        ctx.fillStyle = `rgba(255,255,255,${(airFade * scale * alpha).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(x + facing * 8, groundY + 1, 20 * scale, 3.5 * scale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      if (state === "run" || state === "dash") {
+        drawStickman(x - facing * 12, y + 2, 1, 1, facing, swing, state, alpha * 0.22, true);
+      }
+    }
+
+    function drawStickman(x, y, sx, sy, facing, swing, state, alpha, shadowOnly = false) {
       ctx.save();
       ctx.translate(x, y + 16);
       ctx.scale(sx * facing, sy);
+
+      let lean = 0;
+      if (state === "run") lean = 0.55;
+      else if (state === "dash") lean = 0.62;
+      else if (state === "squat") lean = 0.25;
+      else if (state === "air") lean = 0.1;
+      ctx.rotate(lean);
+
       ctx.strokeStyle = `rgba(255,255,255,${alpha})`;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = shadowOnly ? 3.2 : 2.2;
       ctx.lineCap = "round";
 
-      const bob = state === "run" ? Math.abs(Math.sin(swing)) * -3 : 0;
+      const bob = state === "run" ? -Math.abs(Math.sin(swing)) * 6 : (state === "squat" ? 8 : 0);
       const hipY = -16 + bob;
-      const shoulderY = -30 + bob;
-      const headY = -38 + bob;
+      const shoulderY = (state === "squat" ? -24 : -30) + bob;
+      const headY = (state === "squat" ? -31 : -38) + bob;
 
-      // Head
       ctx.beginPath();
-      ctx.arc(0, headY, 5.5, 0, Math.PI * 2);
+      ctx.arc(state === "idle" ? 0 : 3, headY, 5.5, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Torso
       ctx.beginPath();
       ctx.moveTo(0, shoulderY);
       ctx.lineTo(0, hipY);
@@ -131,25 +345,26 @@
 
       let legA = 0, legB = 0, armA = 0, armB = 0;
       if (state === "run") {
-        legA = Math.sin(swing) * 11;
-        legB = -Math.sin(swing) * 11;
-        armA = -Math.sin(swing) * 9;
-        armB = Math.sin(swing) * 9;
+        legA = Math.sin(swing) * 16;
+        legB = -Math.sin(swing) * 16;
+        armA = -Math.sin(swing) * 14;
+        armB = Math.sin(swing) * 14;
       } else if (state === "dash") {
-        legA = -12; legB = -6;
-        armA = -11; armB = -8;
+        legA = -16; legB = -8;
+        armA = -14; armB = -9;
       } else if (state === "air") {
-        legA = 6; legB = -7;
-        armA = -8; armB = 6;
+        legA = 9; legB = -10;
+        armA = -10; armB = 7;
+      } else if (state === "squat") {
+        legA = -9; legB = 9;
+        armA = 7; armB = -6;
       }
 
-      // Legs
       ctx.beginPath();
       ctx.moveTo(0, hipY); ctx.lineTo(legA, -2);
       ctx.moveTo(0, hipY); ctx.lineTo(legB, -2);
       ctx.stroke();
 
-      // Arms
       ctx.beginPath();
       ctx.moveTo(0, shoulderY + 2); ctx.lineTo(armA, hipY + 2);
       ctx.moveTo(0, shoulderY + 2); ctx.lineTo(armB, hipY + 2);
@@ -158,91 +373,125 @@
       ctx.restore();
     }
 
-    let last = performance.now(), camX = 0, time = 0;
+    let last = performance.now();
     function loop(now) {
       const dt = Math.min((now - last) / 1000, 0.05);
       last = now;
-      time += dt;
 
-      for (const pl of plats) {
-        const prevX = pl.x, prevY = pl.y;
-        pl.x = pl.bx + Math.sin(time * pl.spd + pl.phase) * pl.ampX;
-        pl.y = pl.by + Math.cos(time * pl.spd + pl.phase) * pl.ampY;
-        pl.vx = (pl.x - prevX) / Math.max(dt, 0.0001);
-        pl.vy = (pl.y - prevY) / Math.max(dt, 0.0001);
-      }
+      if (!gameOver) {
+        time += dt;
 
-      if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
-      if (p.dashCharges < 3) {
-        p.dashRegen += dt;
-        if (p.dashRegen >= 0.75) { p.dashCharges++; p.dashRegen = 0; }
-      } else {
-        p.dashRegen = 0;
-      }
-
-      if (p.dashTimer > 0) {
-        p.dashTimer = Math.max(0, p.dashTimer - dt);
-        p.vx = p.facing * 1280;
-        p.vy = 0;
-        p.trail.push({ x: p.x, y: p.y, a: 0.38, swing: p.animTime, state: "dash", facing: p.facing });
-      } else {
-        const dir = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
-        if (dir !== 0) p.facing = dir;
-        const targetVx = dir * 300;
-        const accel = p.g ? 28 : 16;
-        p.vx += (targetVx - p.vx) * Math.min(1, dt * accel);
-
-        const grav = (!p.g && keys.KeyS) ? 3800 : 1550;
-        const maxFall = (!p.g && keys.KeyS) ? 1550 : 960;
-        p.vy = Math.min(maxFall, p.vy + grav * dt);
-      }
-
-      const prevBottom = p.y + p.r;
-      let carrier = null;
-      for (const pl of plats) {
-        const withinX = p.x + p.r > pl.x && p.x - p.r < pl.x + pl.w;
-        if (p.g && withinX && Math.abs(prevBottom - pl.y) <= 6) { carrier = pl; break; }
-      }
-      if (carrier) {
-        p.x += carrier.vx * dt;
-        p.y += carrier.vy * dt;
-      }
-
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-
-      const wasGrounded = p.g;
-      p.g = false;
-      for (const pl of plats) {
-        const withinX = p.x + p.r > pl.x && p.x - p.r < pl.x + pl.w;
-        const nextBottom = p.y + p.r;
-        const prevFloor = pl.y - pl.vy * dt;
-        if (withinX && p.vy >= pl.vy - 40 && prevBottom <= prevFloor + 12 && nextBottom >= pl.y) {
-          p.y = pl.y - p.r;
-          p.vy = 0;
-          p.g = true;
-          p.jumpsLeft = 2;
-          p.dashCharges = 3;
-          if (!wasGrounded) { p.sx = 1.2; p.sy = 0.84; }
-          break;
+        for (const pl of plats) {
+          const prevX = pl.x, prevY = pl.y;
+          pl.x = pl.bx + Math.sin(time * pl.spd + pl.phase) * pl.ampX;
+          pl.y = pl.by + Math.cos(time * pl.spd + pl.phase) * pl.ampY;
+          pl.vx = (pl.x - prevX) / Math.max(dt, 0.0001);
+          pl.vy = (pl.y - prevY) / Math.max(dt, 0.0001);
         }
+
+        if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
+        if (p.attackTimer > 0) p.attackTimer = Math.max(0, p.attackTimer - dt);
+        if (p.dashCharges < 3) {
+          p.dashRegen += dt;
+          if (p.dashRegen >= 0.75) { p.dashCharges++; p.dashRegen = 0; }
+        } else {
+          p.dashRegen = 0;
+        }
+
+        const squatting = p.g && keys.KeyS;
+
+        if (p.dashTimer > 0) {
+          p.dashTimer = Math.max(0, p.dashTimer - dt);
+          p.vx = p.facing * 1280;
+          p.vy = 0;
+          p.trail.push({ x: p.x, y: p.y, a: 0.42, swing: p.animTime, state: "dash", facing: p.facing });
+        } else {
+          const dir = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+          if (dir !== 0) p.facing = dir;
+          const speedMult = squatting ? 0.35 : 1;
+          const targetVx = dir * 360 * speedMult;
+          const accel = p.g ? 30 : 16;
+          p.vx += (targetVx - p.vx) * Math.min(1, dt * accel);
+
+          const grav = (!p.g && keys.KeyS) ? 3800 : 1550;
+          const maxFall = (!p.g && keys.KeyS) ? 1550 : 960;
+          p.vy = Math.min(maxFall, p.vy + grav * dt);
+        }
+
+        const prevBottom = p.y + p.r;
+        let carrier = null;
+        for (const pl of plats) {
+          const withinX = p.x + p.r > pl.x && p.x - p.r < pl.x + pl.w;
+          if (p.g && withinX && Math.abs(prevBottom - pl.y) <= 6) { carrier = pl; break; }
+        }
+        if (carrier) {
+          p.x += carrier.vx * dt;
+          p.y += carrier.vy * dt;
+        }
+
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+
+        const wasGrounded = p.g;
+        p.g = false;
+        for (const pl of plats) {
+          const withinX = p.x + p.r > pl.x && p.x - p.r < pl.x + pl.w;
+          const nextBottom = p.y + p.r;
+          const prevFloor = pl.y - pl.vy * dt;
+          if (withinX && p.vy >= pl.vy - 40 && prevBottom <= prevFloor + 12 && nextBottom >= pl.y) {
+            p.y = pl.y - p.r;
+            p.vy = 0;
+            p.g = true;
+            p.jumpsLeft = 2;
+            p.dashCharges = 3;
+            if (!wasGrounded) { p.sx = 1.22; p.sy = 0.82; }
+            break;
+          }
+        }
+
+        if (p.y - p.r > c.height + 60) {
+          gameOver = true;
+        }
+
+        if (spear.active) {
+          spear.x += spear.vx * dt;
+          spear.y += spear.vy * dt;
+          spear.timer -= dt;
+          if (spear.timer <= 0) spear.active = false;
+        }
+
+        const speed = Math.abs(p.vx);
+        if (p.g && speed > 25 && !squatting) {
+          p.animTime += dt * (speed / 13);
+        }
+
+        const targetSx = squatting ? 1.22 : 1;
+        const targetSy = squatting ? 0.72 : 1;
+        p.sx += (targetSx - p.sx) * Math.min(1, dt * 18);
+        p.sy += (targetSy - p.sy) * Math.min(1, dt * 18);
+
+        for (let i = p.trail.length - 1; i >= 0; i--) {
+          p.trail[i].a -= dt * 3.2;
+          if (p.trail[i].a <= 0) p.trail.splice(i, 1);
+        }
+        for (let i = p.rings.length - 1; i >= 0; i--) {
+          const r = p.rings[i];
+          r.life -= dt * 4.2;
+          r.rx += dt * 75;
+          r.ry += dt * 55;
+          if (r.life <= 0) p.rings.splice(i, 1);
+        }
+        for (let i = p.cones.length - 1; i >= 0; i--) {
+          const cn = p.cones[i];
+          cn.life -= dt * 4.0;
+          cn.botW += dt * 32;
+          cn.h += dt * 24;
+          if (cn.life <= 0) p.cones.splice(i, 1);
+        }
+
+        const targetCamX = Math.max(0, p.x - c.width * 0.35);
+        camX += (targetCamX - camX) * Math.min(1, dt * 10);
       }
-
-      const speed = Math.abs(p.vx);
-      if (p.g && speed > 25) {
-        p.animTime += dt * (speed / 24);
-      }
-
-      p.sx += (1 - p.sx) * Math.min(1, dt * 18);
-      p.sy += (1 - p.sy) * Math.min(1, dt * 18);
-
-      for (let i = p.trail.length - 1; i >= 0; i--) {
-        p.trail[i].a -= dt * 3.2;
-        if (p.trail[i].a <= 0) p.trail.splice(i, 1);
-      }
-
-      const targetCamX = Math.max(0, p.x - c.width * 0.35);
-      camX += (targetCamX - camX) * Math.min(1, dt * 10);
 
       ctx.fillStyle = "#000";
       ctx.fillRect(0, 0, c.width, c.height);
@@ -256,14 +505,60 @@
         ctx.strokeRect(pl.x + 0.5, pl.y + 0.5, pl.w - 1, pl.h - 1);
       }
 
+      for (const cn of p.cones) {
+        ctx.fillStyle = `rgba(255,255,255,${(cn.life * 0.22).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(cn.x - cn.topW * 0.5, cn.y - cn.h);
+        ctx.lineTo(cn.x + cn.topW * 0.5, cn.y - cn.h);
+        ctx.lineTo(cn.x + cn.botW * 0.5, cn.y);
+        ctx.lineTo(cn.x - cn.botW * 0.5, cn.y);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      for (const r of p.rings) {
+        ctx.strokeStyle = `rgba(255,255,255,${r.life.toFixed(2)})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(r.x, r.y, r.rx, r.ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
       for (const t of p.trail) {
         drawStickman(t.x, t.y, 1, 1, t.facing, t.swing, t.state, t.a);
       }
 
-      const state = p.dashTimer > 0 ? "dash" : (!p.g ? "air" : (speed > 25 ? "run" : "idle"));
+      const speed = Math.abs(p.vx);
+      const squatting = p.g && keys.KeyS;
+      const state = p.dashTimer > 0
+        ? "dash"
+        : (squatting ? "squat" : (!p.g ? "air" : (speed > 25 ? "run" : "idle")));
+
+      drawRunnerShadow(p.x, p.y, p.facing, p.animTime, state, 1);
       drawStickman(p.x, p.y, p.sx, p.sy, p.facing, p.animTime, state, 1);
+      drawWeaponOnPlayer();
+
+      if (spear.active) {
+        ctx.save();
+        ctx.translate(spear.x, spear.y);
+        ctx.scale(spear.dir, 1);
+        drawMoonBladeShape(1, 1);
+        ctx.restore();
+      }
 
       ctx.restore();
+
+      if (gameOver) {
+        ctx.fillStyle = "rgba(0,0,0,0.72)";
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.fillStyle = "#fff";
+        ctx.textAlign = "center";
+        ctx.font = "bold 42px monospace";
+        ctx.fillText("GAME OVER", c.width / 2, c.height / 2 - 10);
+        ctx.font = "14px monospace";
+        ctx.fillText("Press R or Click to Restart", c.width / 2, c.height / 2 + 24);
+      }
+
       requestAnimationFrame(loop);
     }
     requestAnimationFrame(loop);
