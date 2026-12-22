@@ -21,9 +21,12 @@
       x: 120, y: 380, r: 16,
       vx: 0, vy: 0, g: false,
       facing: 1,
+      jumpsLeft: 2,
+      dashCharges: 3, dashRegen: 0,
       dashTimer: 0, dashCooldown: 0,
       lastWTime: 0,
       sx: 1, sy: 1,
+      animTime: 0,
       trail: []
     };
 
@@ -46,24 +49,42 @@
     addEventListener("resize", resize);
 
     function startDash() {
-      if (p.dashCooldown > 0 || p.dashTimer > 0) return;
+      if (p.dashCooldown > 0 || p.dashCharges <= 0) return;
       let dir = p.facing;
       if (keys.KeyA && !keys.KeyD) dir = -1;
       else if (keys.KeyD && !keys.KeyA) dir = 1;
       p.facing = dir;
+      p.dashCharges--;
       p.dashTimer = 0.08;
-      p.dashCooldown = 0.22;
+      p.dashCooldown = 0.02;
       p.vy = 0;
-      p.sx = 1.45;
-      p.sy = 0.7;
+      p.sx = 1.35;
+      p.sy = 0.78;
     }
 
     function powerJump() {
       if (!p.g) return;
       p.vy = -760;
       p.g = false;
-      p.sx = 0.72;
-      p.sy = 1.38;
+      p.jumpsLeft = 0;
+      p.sx = 0.78;
+      p.sy = 1.28;
+    }
+
+    function jump() {
+      if (p.dashTimer > 0) p.dashTimer = 0;
+      if (p.g) {
+        p.vy = -540;
+        p.g = false;
+        p.jumpsLeft = 1;
+        p.sx = 0.84;
+        p.sy = 1.18;
+      } else if (p.jumpsLeft > 0) {
+        p.vy = -500;
+        p.jumpsLeft--;
+        p.sx = 0.84;
+        p.sy = 1.18;
+      }
     }
 
     addEventListener("keydown", e => {
@@ -76,12 +97,66 @@
       if (e.code === "Space") powerJump();
       if (e.code === "KeyW") {
         const now = performance.now();
-        if (now - p.lastWTime <= 240) powerJump();
+        if (now - p.lastWTime <= 240 && p.g) powerJump();
+        else jump();
         p.lastWTime = now;
       }
     });
     addEventListener("keyup", e => { keys[e.code] = false; });
     resize();
+
+    function drawStickman(x, y, sx, sy, facing, swing, state, alpha) {
+      ctx.save();
+      ctx.translate(x, y + 16);
+      ctx.scale(sx * facing, sy);
+      ctx.strokeStyle = `rgba(255,255,255,${alpha})`;
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = "round";
+
+      const bob = state === "run" ? Math.abs(Math.sin(swing)) * -3 : 0;
+      const hipY = -16 + bob;
+      const shoulderY = -30 + bob;
+      const headY = -38 + bob;
+
+      // Head
+      ctx.beginPath();
+      ctx.arc(0, headY, 5.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Torso
+      ctx.beginPath();
+      ctx.moveTo(0, shoulderY);
+      ctx.lineTo(0, hipY);
+      ctx.stroke();
+
+      let legA = 0, legB = 0, armA = 0, armB = 0;
+      if (state === "run") {
+        legA = Math.sin(swing) * 11;
+        legB = -Math.sin(swing) * 11;
+        armA = -Math.sin(swing) * 9;
+        armB = Math.sin(swing) * 9;
+      } else if (state === "dash") {
+        legA = -12; legB = -6;
+        armA = -11; armB = -8;
+      } else if (state === "air") {
+        legA = 6; legB = -7;
+        armA = -8; armB = 6;
+      }
+
+      // Legs
+      ctx.beginPath();
+      ctx.moveTo(0, hipY); ctx.lineTo(legA, -2);
+      ctx.moveTo(0, hipY); ctx.lineTo(legB, -2);
+      ctx.stroke();
+
+      // Arms
+      ctx.beginPath();
+      ctx.moveTo(0, shoulderY + 2); ctx.lineTo(armA, hipY + 2);
+      ctx.moveTo(0, shoulderY + 2); ctx.lineTo(armB, hipY + 2);
+      ctx.stroke();
+
+      ctx.restore();
+    }
 
     let last = performance.now(), camX = 0, time = 0;
     function loop(now) {
@@ -98,12 +173,18 @@
       }
 
       if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
+      if (p.dashCharges < 3) {
+        p.dashRegen += dt;
+        if (p.dashRegen >= 0.75) { p.dashCharges++; p.dashRegen = 0; }
+      } else {
+        p.dashRegen = 0;
+      }
 
       if (p.dashTimer > 0) {
         p.dashTimer = Math.max(0, p.dashTimer - dt);
         p.vx = p.facing * 1280;
         p.vy = 0;
-        p.trail.push({ x: p.x, y: p.y, a: 0.65 });
+        p.trail.push({ x: p.x, y: p.y, a: 0.38, swing: p.animTime, state: "dash", facing: p.facing });
       } else {
         const dir = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
         if (dir !== 0) p.facing = dir;
@@ -111,12 +192,6 @@
         const accel = p.g ? 28 : 16;
         p.vx += (targetVx - p.vx) * Math.min(1, dt * accel);
 
-        if (keys.KeyW && p.g) {
-          p.vy = -540;
-          p.g = false;
-          p.sx = 0.8;
-          p.sy = 1.25;
-        }
         const grav = (!p.g && keys.KeyS) ? 3800 : 1550;
         const maxFall = (!p.g && keys.KeyS) ? 1550 : 960;
         p.vy = Math.min(maxFall, p.vy + grav * dt);
@@ -146,16 +221,23 @@
           p.y = pl.y - p.r;
           p.vy = 0;
           p.g = true;
-          if (!wasGrounded) { p.sx = 1.28; p.sy = 0.76; }
+          p.jumpsLeft = 2;
+          p.dashCharges = 3;
+          if (!wasGrounded) { p.sx = 1.2; p.sy = 0.84; }
           break;
         }
+      }
+
+      const speed = Math.abs(p.vx);
+      if (p.g && speed > 25) {
+        p.animTime += dt * (speed / 24);
       }
 
       p.sx += (1 - p.sx) * Math.min(1, dt * 18);
       p.sy += (1 - p.sy) * Math.min(1, dt * 18);
 
       for (let i = p.trail.length - 1; i >= 0; i--) {
-        p.trail[i].a -= dt * 3.4;
+        p.trail[i].a -= dt * 3.2;
         if (p.trail[i].a <= 0) p.trail.splice(i, 1);
       }
 
@@ -175,20 +257,11 @@
       }
 
       for (const t of p.trail) {
-        ctx.fillStyle = `rgba(255,255,255,${t.a.toFixed(2)})`;
-        ctx.beginPath();
-        ctx.arc(t.x, t.y, p.r * 0.9, 0, Math.PI * 2);
-        ctx.fill();
+        drawStickman(t.x, t.y, 1, 1, t.facing, t.swing, t.state, t.a);
       }
 
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.scale(p.sx, p.sy);
-      ctx.fillStyle = "#fff";
-      ctx.beginPath();
-      ctx.arc(0, 0, p.r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      const state = p.dashTimer > 0 ? "dash" : (!p.g ? "air" : (speed > 25 ? "run" : "idle"));
+      drawStickman(p.x, p.y, p.sx, p.sy, p.facing, p.animTime, state, 1);
 
       ctx.restore();
       requestAnimationFrame(loop);
